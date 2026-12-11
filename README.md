@@ -68,10 +68,13 @@ npm run build
 
 ## Pubblicazione gratuita su GitHub Pages
 
-Il progetto è configurato in `vite.config.ts` con `base: './'` per funzionare senza backend su qualsiasi hosting statico:
+Il progetto è configurato in `vite.config.ts` con `base: './'` e include già il workflow automatico `.github/workflows/deploy.yml` (oltre a `public/.nojekyll`):
 
-1. Esegui `npm run build` per generare la cartella `dist/`.
-2. Pubblica il contenuto di `dist/` su **GitHub Pages** (tramite branch `gh-pages` oppure workflow GitHub Actions).
+1. Carica il repository su GitHub (branch `main` o `master`).
+2. Nel repository GitHub vai su **Settings → Pages → Build and deployment → Source** e seleziona **GitHub Actions**.
+3. Ad ogni push su `main`/`master` (oppure cliccando **Run workflow** nella scheda **Actions**), GitHub installerà le dipendenze, verificherà TypeScript (`npm run lint`), eseguirà `npm run build` e pubblicherà automaticamente l'app.
+
+Se preferisci pubblicare manualmente in locale puoi sempre eseguire `npm install && npm run build` e caricare la cartella `dist/`.
 
 ---
 
