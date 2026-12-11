@@ -1,0 +1,6 @@
+{
+  "name": "KRONO",
+  "description": "Metronomo di precisione e Drum Machine poliritmica con suoni campionati e design minimalista cyberpunk.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
