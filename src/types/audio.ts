@@ -95,6 +95,12 @@ export interface PresetStyle {
   tracks: Record<DrumTrackId, { steps: StepVelocity[]; trackSteps?: number }>;
 }
 
+export interface CustomVoiceEntry {
+  name: string;
+  source: 'catalog' | 'local';
+  path?: string;
+}
+
 export interface SavedUserPattern {
   id: string;
   name: string;
@@ -106,6 +112,8 @@ export interface SavedUserPattern {
   dynamicVariation?: number;
   rhythmVariation?: number;
   roomLevel?: number;
+  roomImpulse?: RoomImpulseId;
+  customVoices?: Partial<Record<DrumTrackId, CustomVoiceEntry>>;
   stepCount: number;
   kit: DrumKitId;
   beatsPerBar: number;

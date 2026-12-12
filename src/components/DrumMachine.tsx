@@ -12,15 +12,18 @@ import {
   Library,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   Loader2,
 } from 'lucide-react';
 import { audioEngine } from '../audio/sampleEngine';
+import { DRUM_KIT_OPTIONS, KIT_LABELS } from '../audio/presets';
 import {
   FREE_SAMPLE_CATALOG,
   FreeCatalogSample,
   ROOM_IMPULSE_CATALOG,
 } from '../audio/realSampleManifest';
 import {
+  CustomVoiceEntry,
   DrumKitId,
   DrumTrack,
   DrumTrackId,
@@ -68,29 +71,21 @@ interface DrumMachineProps {
   onChangeRhythmVariation: (val: number) => void;
   roomLevel: number;
   onChangeRoomLevel: (room: number) => void;
+  roomImpulse: RoomImpulseId;
+  onChangeRoomImpulse: (ir: RoomImpulseId) => void;
+  customVoices: Partial<Record<DrumTrackId, CustomVoiceEntry>>;
+  onSetCustomVoice: (voice: DrumTrackId, entry: CustomVoiceEntry | null) => void;
+  onClearAllCustomVoices: () => void;
   tracks: DrumTrack[];
   onChangeTracks: React.Dispatch<React.SetStateAction<DrumTrack[]>>;
   currentStep: number;
   isPlaying: boolean;
   onSavePattern: (name: string) => void;
+  kitGrooveOpen: boolean;
+  onToggleKitGrooveOpen: () => void;
 }
 
 type BrushMode = 'cycle' | 'normal' | 'accent' | 'ghost';
-
-const DRUM_KITS: Array<{ id: DrumKitId; label: string; tag: string }> = [
-  { id: 'session_rock', label: 'LA Session Rock', tag: 'Maple 80s · Studio' },
-  { id: 'open_studio', label: 'Open Source Studio', tag: 'Close-Mic · Acustico' },
-  { id: 'grunge_90s', label: 'Seattle 90s Raw', tag: 'Deep 14x8 · Heavy Room' },
-  { id: 'hard_rock_80s', label: 'Sunset Strip 80s', tag: 'Gated Snare · Arena' },
-  { id: 'new_wave_reggae', label: 'Reggae-Rock Tight', tag: 'Piccolo 13" · Dry' },
-  { id: 'acoustic', label: 'Jazz Vintage Dry', tag: 'Warm · Dark Ride' },
-  { id: 'breakbeat', label: 'Breakbeat Vinyl', tag: '70s Funk · Tape Crunch' },
-  { id: 'tr909', label: 'Analog 909', tag: 'House · Punch Classic' },
-  { id: 'tr808', label: 'Analog 808', tag: 'Sub Sine · Classic' },
-  { id: 'cr78', label: 'CR-78 Vintage', tag: '1978 Analog Warm' },
-  { id: 'mrk2', label: 'MRK-2 Retro', tag: 'Vintage Rhythm Box' },
-  { id: 'industrial', label: 'Cyber Industrial', tag: 'Metallic · Overdrive' },
-];
 
 export const DrumMachine: React.FC<DrumMachineProps> = ({
   drumEnabled,
@@ -118,11 +113,18 @@ export const DrumMachine: React.FC<DrumMachineProps> = ({
   onChangeRhythmVariation,
   roomLevel,
   onChangeRoomLevel,
+  roomImpulse,
+  onChangeRoomImpulse,
+  customVoices,
+  onSetCustomVoice,
+  onClearAllCustomVoices,
   tracks,
   onChangeTracks,
   currentStep,
   isPlaying,
   onSavePattern,
+  kitGrooveOpen,
+  onToggleKitGrooveOpen,
 }) => {
   const [brush, setBrush] = useState<BrushMode>('cycle');
   const [mobilePage, setMobilePage] = useState(0);
@@ -131,9 +133,7 @@ export const DrumMachine: React.FC<DrumMachineProps> = ({
   const [showSavePrompt, setShowSavePrompt] = useState(false);
   const [saveName, setSaveName] = useState('');
   const [polyrhythmOpen, setPolyrhythmOpen] = useState(false);
-  const [customVoices, setCustomVoices] = useState<Record<string, string>>({});
   const [loadingVoices, setLoadingVoices] = useState<Record<string, boolean>>({});
-  const [roomImpulse, setRoomImpulse] = useState<RoomImpulseId>('nice_drum_room');
   const [browserModalOpen, setBrowserModalOpen] = useState(false);
   const [browserTrack, setBrowserTrack] = useState<DrumTrackId>('snare');
   const uploadInputRef = useRef<HTMLInputElement>(null);
@@ -145,8 +145,8 @@ export const DrumMachine: React.FC<DrumMachineProps> = ({
     setBrowserModalOpen(true);
   };
 
-  const mobileTotalPages = Math.ceil(stepCount / 8);
-  const desktopTotalPages = Math.ceil(stepCount / 16);
+  const mobileTotalPages = Math.max(1, Math.ceil(stepCount / 8));
+  const desktopTotalPages = Math.max(1, Math.ceil(stepCount / 16));
 
   useEffect(() => {
     if (mobilePage >= mobileTotalPages) setMobilePage(0);
@@ -199,11 +199,21 @@ export const DrumMachine: React.FC<DrumMachineProps> = ({
       return;
     }
 
-    // Wait briefly (max 350ms) for the real studio WAV to decode before firing
     void Promise.race([
       audioEngine.ensureVoiceLoaded(activeKit, voice, activeVel),
       new Promise<void>((resolve) => setTimeout(resolve, 350)),
     ]).then(fire);
+  };
+
+  const handleSelectKit = (kitId: DrumKitId) => {
+    onChangeDrumKit(kitId);
+    audioEngine.ensureContext();
+    audioEngine.prewarmDrumKit(kitId);
+    if (!isPlaying) {
+      void audioEngine
+        .ensureVoiceLoaded(kitId, 'snare', 2)
+        .then(() => auditionVoice('snare', 0.85, 2, kitId));
+    }
   };
 
   const triggerSampleUpload = (voice: DrumTrackId) => {
@@ -218,7 +228,7 @@ export const DrumMachine: React.FC<DrumMachineProps> = ({
     if (!file || !target) return;
     const ok = await audioEngine.loadCustomSample(target, file);
     if (ok) {
-      setCustomVoices((prev) => ({ ...prev, [target]: file.name }));
+      onSetCustomVoice(target, { name: file.name, source: 'local' });
       auditionVoice(target, 0.9, 2);
     }
   };
@@ -231,16 +241,12 @@ export const DrumMachine: React.FC<DrumMachineProps> = ({
       delete copy[voice];
       return copy;
     });
-    setCustomVoices((prev) => {
-      const copy = { ...prev };
-      delete copy[voice];
-      return copy;
-    });
+    onSetCustomVoice(voice, null);
   };
 
   const getTrackSampleSlotInfo = (voice: DrumTrackId) => {
     const list = CATALOG_BY_VOICE[voice];
-    const currName = customVoices[voice];
+    const currName = customVoices[voice]?.name;
     if (!currName) return { index: 0, total: list.length };
     const foundIdx = list.findIndex((item) => item.name === currName);
     return { index: foundIdx >= 0 ? foundIdx + 1 : 0, total: list.length };
@@ -251,7 +257,7 @@ export const DrumMachine: React.FC<DrumMachineProps> = ({
     if (list.length === 0) return;
 
     const totalSlots = list.length + 1; // 0 = Kit Default, 1..N = Free Catalog Samples
-    const currName = customVoices[voice];
+    const currName = customVoices[voice]?.name;
     const foundIdx = currName ? list.findIndex((item) => item.name === currName) : -1;
     const currSlot = foundIdx >= 0 ? foundIdx + 1 : 0;
     const nextSlot = (currSlot + dir + totalSlots) % totalSlots;
@@ -264,11 +270,7 @@ export const DrumMachine: React.FC<DrumMachineProps> = ({
     if (nextSlot === 0) {
       audioEngine.clearCustomSample(voice);
       setLoadingVoices((prev) => ({ ...prev, [voice]: false }));
-      setCustomVoices((prev) => {
-        const copy = { ...prev };
-        delete copy[voice];
-        return copy;
-      });
+      onSetCustomVoice(voice, null);
       if (!isPlaying) {
         auditionVoice(voice, trackVol, 2);
       }
@@ -276,10 +278,13 @@ export const DrumMachine: React.FC<DrumMachineProps> = ({
     }
 
     const targetItem = list[nextSlot - 1];
-    setCustomVoices((prev) => ({ ...prev, [voice]: targetItem.name }));
+    onSetCustomVoice(voice, {
+      name: targetItem.name,
+      source: 'catalog',
+      path: targetItem.path,
+    });
     setLoadingVoices((prev) => ({ ...prev, [voice]: true }));
 
-    // Prefetch the adjacent sample in the same direction for instant next click
     const lookaheadSlot = (nextSlot + dir + totalSlots) % totalSlots;
     if (lookaheadSlot > 0) {
       audioEngine.prefetchCatalogSample(list[lookaheadSlot - 1].path);
@@ -372,7 +377,8 @@ export const DrumMachine: React.FC<DrumMachineProps> = ({
         for (let i = 0; i < len; i++) {
           const isDownbeat = i % stepsPerBeat === 0;
           const isBackbeat = i % (stepsPerBeat * 2) === stepsPerBeat;
-          const isOffbeat = stepsPerBeat >= 2 && i % stepsPerBeat === Math.floor(stepsPerBeat / 2);
+          const isOffbeat =
+            stepsPerBeat >= 2 && i % stepsPerBeat === Math.floor(stepsPerBeat / 2);
           const r = Math.random();
 
           if (track.id === 'kick') {
@@ -426,7 +432,7 @@ export const DrumMachine: React.FC<DrumMachineProps> = ({
         disabled={beyondTrackLen}
         onClick={() => handleStepClick(track.id, stepIdx)}
         aria-label={`${track.name} step ${stepIdx + 1}: livello ${vel}`}
-        className={`relative min-h-[44px] w-full rounded-[5px] border flex flex-col justify-end p-1 transition-all duration-75 ${
+        className={`relative min-h-[42px] w-full rounded-[5px] border flex flex-col justify-end p-1 transition-all duration-75 ${
           beyondTrackLen
             ? 'bg-[#08090C]/30 border-white/[0.04] opacity-25 cursor-not-allowed'
             : isActiveStep
@@ -439,17 +445,14 @@ export const DrumMachine: React.FC<DrumMachineProps> = ({
         <div
           className={`w-full rounded-[2px] transition-all duration-75 ${
             vel === 3
-              ? 'h-7 bg-[#FF2A6D] shadow-[0_0_10px_rgba(255,42,109,0.45)]'
+              ? 'h-6.5 bg-[#FF2A6D] shadow-[0_0_8px_rgba(255,42,109,0.45)]'
               : vel === 2
-                ? 'h-4.5 bg-[#00F0FF] shadow-[0_0_8px_rgba(0,240,255,0.35)]'
+                ? 'h-4 bg-[#00F0FF] shadow-[0_0_6px_rgba(0,240,255,0.35)]'
                 : vel === 1
                   ? 'h-2 bg-[#00F0FF]/45'
                   : 'h-1 bg-white/[0.06]'
           }`}
         />
-        {vel === 3 && (
-          <span className="absolute top-1 right-1 w-1 h-1 rounded-full bg-white/80" />
-        )}
       </button>
     );
   };
@@ -462,13 +465,16 @@ export const DrumMachine: React.FC<DrumMachineProps> = ({
   const deskEnd = Math.min(stepCount, deskStart + 16);
   const deskIndices = Array.from({ length: deskEnd - deskStart }, (_, i) => deskStart + i);
 
+  const customVoiceCount = Object.keys(customVoices).length;
   const beatStepInterval = stepsPerBeat;
+  const swing16Available = stepsPerBeat === 4;
+  const hasPolyrhythm = tracks.some((t) => t.trackSteps !== stepCount);
 
   return (
     <section
       id="sequencer"
-      aria-label="Drum Machine Sequencer"
-      className="border border-white/10 bg-[#0F1218] rounded-xl p-4 sm:p-6 flex flex-col gap-5"
+      aria-label="Batterista Virtuale & Sequencer"
+      className="border border-white/10 bg-[#0F1218] rounded-xl p-4 sm:p-5 flex flex-col gap-4"
     >
       <input
         ref={uploadInputRef}
@@ -478,77 +484,78 @@ export const DrumMachine: React.FC<DrumMachineProps> = ({
         className="hidden"
       />
 
-      {/* Header & Controls Bar */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-white/8 pb-4">
-        <div className="flex flex-wrap items-center gap-3">
+      {/* Unified Header & Action Bar */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-white/8 pb-3.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           <h2 className="font-display text-lg font-bold tracking-wide text-white">
-            Batterista Virtuale & Sequencer
+            Batterista & Sequencer
           </h2>
           <span aria-hidden="true" className="text-slate-600">·</span>
-          <button
-            type="button"
-            onClick={onToggleDrumEnabled}
-            className={`min-h-[36px] px-3 py-1 rounded text-xs font-medium border transition-colors cursor-pointer ${
-              drumEnabled
-                ? 'bg-[#00F0FF]/15 border-[#00F0FF]/50 text-[#00F0FF]'
-                : 'bg-white/[0.03] border-white/10 text-slate-400 hover:text-white'
-            }`}
-          >
-            {drumEnabled ? 'Batteria Attiva' : 'Batteria Muta'}
-          </button>
+          <span className="text-xs font-mono-tabular text-slate-400">
+            {KIT_LABELS[drumKit]} · {stepCount} step ({beatsPerBar}/{beatUnit})
+          </span>
+          {!drumEnabled && (
+            <>
+              <span aria-hidden="true" className="text-slate-600">·</span>
+              <button
+                type="button"
+                onClick={onToggleDrumEnabled}
+                className="text-xs font-medium text-[#FF2A6D] hover:underline cursor-pointer"
+              >
+                Batteria Muta (riattiva)
+              </button>
+            </>
+          )}
         </div>
 
         {/* Action Toolbar */}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => openSampleBrowser('snare')}
-            className="min-h-[40px] px-3 py-1.5 rounded-md border border-[#00F0FF]/45 bg-[#00F0FF]/10 hover:bg-[#00F0FF]/20 text-[#00F0FF] text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            className="min-h-[38px] px-3 py-1.5 rounded-md border border-[#00F0FF]/45 bg-[#00F0FF]/10 hover:bg-[#00F0FF]/20 text-[#00F0FF] text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
           >
             <Library className="w-3.5 h-3.5" />
-            <span>Libreria WAV Free</span>
-            {Object.keys(customVoices).length > 0 && (
-              <span className="px-1.5 py-0.2 rounded bg-[#00F0FF] text-[#08090C] font-mono-tabular text-[10px] font-bold">
-                {Object.keys(customVoices).length}
-              </span>
-            )}
+            <span>
+              Libreria WAV{customVoiceCount > 0 ? ` (${customVoiceCount})` : ''}
+            </span>
           </button>
 
           <button
             type="button"
             onClick={() => setPolyrhythmOpen((v) => !v)}
-            className={`min-h-[40px] px-3 py-1.5 rounded-md border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-              polyrhythmOpen
+            className={`min-h-[38px] px-3 py-1.5 rounded-md border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+              polyrhythmOpen || hasPolyrhythm
                 ? 'bg-[#00F0FF]/12 border-[#00F0FF]/50 text-[#00F0FF]'
                 : 'bg-[#151922] border-white/10 text-slate-300 hover:border-white/25'
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
-            <span>Poliritmia Tracce</span>
+            <span>Poliritmia{hasPolyrhythm ? ' Attiva' : ''}</span>
           </button>
 
           <button
             type="button"
             onClick={handleRandomize}
-            className="min-h-[40px] px-3 py-1.5 rounded-md border border-white/10 bg-[#151922] hover:border-[#00F0FF]/50 hover:text-[#00F0FF] text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            className="min-h-[38px] px-3 py-1.5 rounded-md border border-white/10 bg-[#151922] hover:border-[#00F0FF]/50 hover:text-[#00F0FF] text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
           >
             <Shuffle className="w-3.5 h-3.5" />
-            <span>Genera Groove</span>
+            <span>Genera</span>
           </button>
 
           <button
             type="button"
             onClick={() => setShowSavePrompt((v) => !v)}
-            className="min-h-[40px] px-3 py-1.5 rounded-md border border-white/10 bg-[#151922] hover:border-[#00F0FF]/50 hover:text-[#00F0FF] text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            className="min-h-[38px] px-3 py-1.5 rounded-md border border-white/10 bg-[#151922] hover:border-[#00F0FF]/50 hover:text-[#00F0FF] text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
           >
             <BookmarkPlus className="w-3.5 h-3.5" />
-            <span>Salva Pattern</span>
+            <span>Salva</span>
           </button>
 
           <button
             type="button"
             onClick={handleClearAll}
-            className="min-h-[40px] px-3 py-1.5 rounded-md border border-white/10 bg-[#151922] hover:border-[#FF2A6D]/60 hover:text-[#FF2A6D] text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            className="min-h-[38px] px-3 py-1.5 rounded-md border border-white/10 bg-[#151922] hover:border-[#FF2A6D]/60 hover:text-[#FF2A6D] text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
           >
             <Trash2 className="w-3.5 h-3.5" />
             <span>Pulisci</span>
@@ -589,213 +596,262 @@ export const DrumMachine: React.FC<DrumMachineProps> = ({
         </form>
       )}
 
-      {/* Kit, Feel/Room, Length & Brush Controls */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-        {/* Drum Kit */}
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-slate-300 font-medium">Kit Batteria (Stereo Room)</span>
-            <span className="font-mono-tabular text-slate-500">
-              Vol {Math.round(drumMasterVolume * 100)}%
+      {/* Collapsible Drawer: Drum Kit, Groove Feel, Room & Live Variations */}
+      <div className="rounded-lg border border-white/8 bg-[#0B0D12]/80">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+          <button
+            type="button"
+            aria-expanded={kitGrooveOpen}
+            onClick={onToggleKitGrooveOpen}
+            className="flex items-center gap-2 text-left min-h-[34px] flex-1 min-w-0 cursor-pointer group"
+          >
+            <ChevronDown
+              className={`w-4 h-4 text-slate-400 group-hover:text-[#00F0FF] shrink-0 transition-transform duration-150 ${
+                kitGrooveOpen ? 'rotate-180 text-[#00F0FF]' : ''
+              }`}
+            />
+            <span className="text-xs font-semibold text-slate-200 group-hover:text-white whitespace-nowrap">
+              Kit, Groove & Ambiente
             </span>
-          </div>
-          <div className="grid grid-cols-2 gap-1.5 max-h-[218px] overflow-y-auto pr-1">
-            {DRUM_KITS.map((k) => (
+            <span aria-hidden="true" className="text-slate-600 hidden sm:inline">·</span>
+            <span className="text-[11px] font-mono-tabular text-slate-400 truncate hidden sm:inline">
+              {KIT_LABELS[drumKit]} · Vol {Math.round(drumMasterVolume * 100)}% · Swing {swing}% · Umaniz. {humanize}% · Room {roomLevel}% · Var {dynamicVariation}%/{rhythmVariation}%
+            </span>
+          </button>
+
+          {/* Fast inline Kit selector even when collapsed */}
+          <div className="flex items-center gap-2 shrink-0">
+            {customVoiceCount > 0 && (
               <button
-                key={k.id}
                 type="button"
-                onClick={() => {
-                  onChangeDrumKit(k.id);
-                  audioEngine.ensureContext();
-                  audioEngine.prewarmDrumKit(k.id);
-                  if (!isPlaying) {
-                    void audioEngine
-                      .ensureVoiceLoaded(k.id, 'snare', 2)
-                      .then(() => auditionVoice('snare', 0.85, 2, k.id));
-                  }
-                }}
-                className={`min-h-[40px] px-2.5 py-1.5 rounded border text-left transition-colors cursor-pointer ${
-                  drumKit === k.id
-                    ? 'bg-[#00F0FF]/10 border-[#00F0FF]/60 text-white'
-                    : 'bg-[#08090C]/70 border-white/10 text-slate-400 hover:border-white/25 hover:text-slate-200'
-                }`}
+                onClick={onClearAllCustomVoices}
+                title="Ripristina tutte le tracce al kit selezionato"
+                className="min-h-[30px] px-2 rounded border border-[#00F0FF]/40 bg-[#00F0FF]/10 text-[#00F0FF] text-[11px] font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap"
               >
-                <div className="text-xs font-medium truncate">{k.label}</div>
-                <div className="text-[10px] text-slate-500 truncate">{k.tag}</div>
+                <RotateCcw className="w-3 h-3" />
+                <span>Reset {customVoiceCount} WAV</span>
               </button>
-            ))}
-          </div>
-          <div className="flex items-center gap-2 pt-0.5">
-            <Volume2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <input
-              type="range"
-              min={0}
-              max={100}
-              value={Math.round(drumMasterVolume * 100)}
-              aria-label="Volume Batteria"
-              onChange={(e) => onChangeDrumMasterVolume(Number(e.target.value) / 100)}
-              className="krono-slider w-full"
-            />
-          </div>
-        </div>
-
-        {/* Virtual Drummer Feel: Humanize + Room Ambience + Swing */}
-        <div className="flex flex-col gap-2.5">
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-slate-300 font-medium">Umanizzazione (Pocket)</span>
-              <span className="font-mono-tabular text-[#00F0FF] font-semibold">
-                {humanize}%
-              </span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              value={humanize}
-              aria-label="Umanizzazione batterista"
-              onChange={(e) => onChangeHumanize(Number(e.target.value))}
-              className="krono-slider w-full"
-            />
-          </div>
-
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-slate-300 font-medium">Ambiente Studio (Room)</span>
-              <span className="font-mono-tabular text-[#00F0FF] font-semibold">
-                {roomLevel}%
-              </span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              value={roomLevel}
-              aria-label="Riverbero stanza studio"
-              onChange={(e) => onChangeRoomLevel(Number(e.target.value))}
-              className="krono-slider w-full"
-            />
+            )}
             <select
-              value={roomImpulse}
-              aria-label="Tipo di ambiente studio"
-              onChange={(e) => {
-                const nextId = e.target.value as RoomImpulseId;
-                setRoomImpulse(nextId);
-                void audioEngine.setRoomImpulse(nextId);
-              }}
-              className="mt-1 w-full min-h-[34px] px-2.5 rounded border border-white/10 bg-[#08090C] text-[11px] font-mono-tabular text-slate-300 focus:border-[#00F0FF] outline-none cursor-pointer"
+              value={drumKit}
+              aria-label="Seleziona Kit Batteria rapido"
+              onChange={(e) => handleSelectKit(e.target.value as DrumKitId)}
+              className="h-8 px-2 rounded border border-white/12 bg-[#121620] text-xs font-mono-tabular text-slate-200 focus:border-[#00F0FF] outline-none cursor-pointer"
             >
-              {ROOM_IMPULSE_CATALOG.map((ir) => (
-                <option key={ir.id} value={ir.id}>
-                  IR: {ir.label}
+              {DRUM_KIT_OPTIONS.map((k) => (
+                <option key={k.id} value={k.id}>
+                  Kit: {k.label}
                 </option>
               ))}
             </select>
           </div>
+        </div>
 
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="text-slate-300 font-medium">Swing Groove</span>
-              <div className="flex items-center gap-1.5">
-                <div className="flex items-center rounded border border-white/12 bg-[#08090C] overflow-hidden">
-                  {(['1/16', '1/8'] as SwingDivision[]).map((div) => (
-                    <button
-                      key={div}
-                      type="button"
-                      onClick={() => onChangeSwingDivision(div)}
-                      title={
-                        div === '1/16'
-                          ? 'Swing sui sedicesimi (Funk / House / Hip-Hop)'
-                          : 'Swing sugli ottavi (Rock Shuffle / Jazz)'
-                      }
-                      className={`px-1.5 py-0.5 text-[10px] font-mono-tabular transition-colors cursor-pointer ${
-                        swingDivision === div
-                          ? 'bg-[#00F0FF] text-[#08090C] font-bold'
-                          : 'text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      {div}
-                    </button>
-                  ))}
-                </div>
-                <span className="font-mono-tabular text-[#00F0FF] font-semibold w-8 text-right">
-                  {swing}%
+        {kitGrooveOpen && (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 px-3.5 pb-4 pt-2 border-t border-white/8">
+            {/* Column 1: Drum Kit Grid & Master Volume */}
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-300 font-medium">Kit Batteria (Stereo Room)</span>
+                <span className="font-mono-tabular text-slate-400">
+                  Vol {Math.round(drumMasterVolume * 100)}%
                 </span>
               </div>
+              <div className="grid grid-cols-2 gap-1.5 max-h-[192px] overflow-y-auto pr-1">
+                {DRUM_KIT_OPTIONS.map((k) => (
+                  <button
+                    key={k.id}
+                    type="button"
+                    onClick={() => handleSelectKit(k.id)}
+                    className={`min-h-[38px] px-2.5 py-1 rounded border text-left transition-colors cursor-pointer ${
+                      drumKit === k.id
+                        ? 'bg-[#00F0FF]/12 border-[#00F0FF]/60 text-white'
+                        : 'bg-[#08090C]/70 border-white/10 text-slate-400 hover:border-white/25 hover:text-slate-200'
+                    }`}
+                  >
+                    <div className="text-xs font-medium truncate">{k.label}</div>
+                    <div className="text-[10px] text-slate-500 truncate">{k.tag}</div>
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-2 pt-0.5">
+                <Volume2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={Math.round(drumMasterVolume * 100)}
+                  aria-label="Volume Batteria"
+                  onChange={(e) => onChangeDrumMasterVolume(Number(e.target.value) / 100)}
+                  className="krono-slider w-full"
+                />
+              </div>
             </div>
-            <input
-              type="range"
-              min={0}
-              max={75}
-              value={swing}
-              aria-label="Percentuale di Swing"
-              onChange={(e) => onChangeSwing(Number(e.target.value))}
-              className="krono-slider w-full"
-            />
-          </div>
-        </div>
 
-        {/* Live Random Dynamic & Rhythmic Variations (Faders only) */}
-        <div className="flex flex-col gap-2.5">
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-slate-300 font-medium">Variazione Dinamica</span>
-              <span className="font-mono-tabular text-[#00F0FF] font-semibold">
-                {dynamicVariation}%
-              </span>
+            {/* Column 2: Humanize, Room IR & Swing */}
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-slate-300 font-medium">Umanizzazione (Pocket)</span>
+                  <span className="font-mono-tabular text-[#00F0FF] font-semibold">
+                    {humanize}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={humanize}
+                  aria-label="Umanizzazione batterista"
+                  onChange={(e) => onChangeHumanize(Number(e.target.value))}
+                  className="krono-slider w-full"
+                />
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-slate-300 font-medium">Ambiente Studio (Room)</span>
+                  <span className="font-mono-tabular text-[#00F0FF] font-semibold">
+                    {roomLevel}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={roomLevel}
+                  aria-label="Riverbero stanza studio"
+                  onChange={(e) => onChangeRoomLevel(Number(e.target.value))}
+                  className="krono-slider w-full"
+                />
+                <select
+                  value={roomImpulse}
+                  aria-label="Tipo di ambiente studio"
+                  onChange={(e) => {
+                    const nextId = e.target.value as RoomImpulseId;
+                    onChangeRoomImpulse(nextId);
+                  }}
+                  className="mt-1 w-full min-h-[34px] px-2.5 rounded border border-white/10 bg-[#08090C] text-[11px] font-mono-tabular text-slate-300 focus:border-[#00F0FF] outline-none cursor-pointer"
+                >
+                  {ROOM_IMPULSE_CATALOG.map((ir) => (
+                    <option key={ir.id} value={ir.id}>
+                      IR: {ir.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="text-slate-300 font-medium">Swing Groove</span>
+                  <div className="flex items-center gap-1.5">
+                    <div className="flex items-center rounded border border-white/12 bg-[#08090C] overflow-hidden">
+                      {(['1/16', '1/8'] as SwingDivision[]).map((div) => {
+                        const disabled = div === '1/16' && !swing16Available;
+                        const active =
+                          (div === '1/8' && !swing16Available) ||
+                          swingDivision === div;
+                        return (
+                          <button
+                            key={div}
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => onChangeSwingDivision(div)}
+                            title={
+                              disabled
+                                ? 'Sulla suddivisione corrente lo swing agisce sugli ottavi/terzine'
+                                : div === '1/16'
+                                  ? 'Swing sui sedicesimi (Funk / House / Hip-Hop)'
+                                  : 'Swing sugli ottavi (Rock Shuffle / Jazz)'
+                            }
+                            className={`px-1.5 py-0.5 text-[10px] font-mono-tabular transition-colors ${
+                              disabled
+                                ? 'opacity-30 cursor-not-allowed text-slate-500'
+                                : active
+                                  ? 'bg-[#00F0FF] text-[#08090C] font-bold cursor-pointer'
+                                  : 'text-slate-400 hover:text-white cursor-pointer'
+                            }`}
+                          >
+                            {div}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <span className="font-mono-tabular text-[#00F0FF] font-semibold w-8 text-right">
+                      {swing}%
+                    </span>
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={75}
+                  value={swing}
+                  aria-label="Percentuale di Swing"
+                  onChange={(e) => onChangeSwing(Number(e.target.value))}
+                  className="krono-slider w-full"
+                />
+              </div>
             </div>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              value={dynamicVariation}
-              aria-label="Variazione dinamica random"
-              onChange={(e) => onChangeDynamicVariation(Number(e.target.value))}
-              className="krono-slider w-full"
-            />
-          </div>
 
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-slate-300 font-medium">Variazione Ritmica & Fill</span>
-              <span className="font-mono-tabular text-[#FF2A6D] font-semibold">
-                {rhythmVariation}%
-              </span>
+            {/* Column 3: Random Dynamic & Rhythmic Variations (Faders only) */}
+            <div className="flex flex-col gap-3 md:col-span-2 xl:col-span-1">
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-slate-300 font-medium">Variazione Dinamica</span>
+                  <span className="font-mono-tabular text-[#00F0FF] font-semibold">
+                    {dynamicVariation}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={dynamicVariation}
+                  aria-label="Variazione dinamica random"
+                  onChange={(e) => onChangeDynamicVariation(Number(e.target.value))}
+                  className="krono-slider w-full"
+                />
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-slate-300 font-medium">Variazione Ritmica & Fill</span>
+                  <span className="font-mono-tabular text-[#FF2A6D] font-semibold">
+                    {rhythmVariation}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={rhythmVariation}
+                  aria-label="Variazione ritmica e fill random"
+                  onChange={(e) => onChangeRhythmVariation(Number(e.target.value))}
+                  className="krono-slider w-full"
+                />
+              </div>
+
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                Aumenta i due fader per introdurre automaticamente accenti dinamici, ghost notes, aperture hat e fill di fine battuta senza alterare la griglia disegnata.
+              </p>
             </div>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              value={rhythmVariation}
-              aria-label="Variazione ritmica e fill random"
-              onChange={(e) => onChangeRhythmVariation(Number(e.target.value))}
-              className="krono-slider w-full"
-            />
           </div>
+        )}
+      </div>
 
-          <span className="text-[11px] text-slate-500 leading-relaxed">
-            Regola i fader per inserire automaticamente ghost notes, aperture hat, accenti e fill di fine battuta mentre suoni.
-          </span>
-        </div>
-
-        {/* Auto-synced Grid Length & Velocity Brush */}
-        <div className="flex flex-col gap-2.5">
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-slate-300 font-medium">
-              Griglia Sincronizzata
-            </span>
-            <span className="font-mono-tabular text-[#00F0FF] font-semibold">
-              {stepCount} step · {beatsPerBar}/{beatUnit} ({subdivision})
-            </span>
-          </div>
-          <div className="grid grid-cols-2 gap-1.5">
+      {/* Compact Sequencer Toolbar: Length, Brush & Step Pages */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+        {/* Bar Multiplier + Brush */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center rounded-md border border-white/10 bg-[#08090C] p-0.5">
             <button
               type="button"
               onClick={() => onChangeBarMultiplier(1)}
-              className={`min-h-[38px] rounded border text-xs font-medium transition-colors cursor-pointer ${
+              className={`min-h-[32px] px-2.5 rounded text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                 barMultiplier === 1
-                  ? 'bg-[#00F0FF] text-[#08090C] border-[#00F0FF] font-semibold'
-                  : 'bg-[#08090C]/70 border-white/10 text-slate-300 hover:border-white/25'
+                  ? 'bg-[#00F0FF] text-[#08090C] font-semibold'
+                  : 'text-slate-400 hover:text-white'
               }`}
             >
               1 Battuta ({beatsPerBar * stepsPerBeat})
@@ -804,51 +860,37 @@ export const DrumMachine: React.FC<DrumMachineProps> = ({
               type="button"
               disabled={beatsPerBar * stepsPerBeat * 2 > 64}
               onClick={() => onChangeBarMultiplier(2)}
-              className={`min-h-[38px] rounded border text-xs font-medium transition-colors ${
+              className={`min-h-[32px] px-2.5 rounded text-xs font-medium transition-colors whitespace-nowrap ${
                 beatsPerBar * stepsPerBeat * 2 > 64
-                  ? 'opacity-35 cursor-not-allowed bg-[#08090C]/40 border-white/5 text-slate-500'
+                  ? 'opacity-35 cursor-not-allowed text-slate-600'
                   : barMultiplier === 2
-                    ? 'bg-[#00F0FF] text-[#08090C] border-[#00F0FF] font-semibold cursor-pointer'
-                    : 'bg-[#08090C]/70 border-white/10 text-slate-300 hover:border-white/25 cursor-pointer'
+                    ? 'bg-[#00F0FF] text-[#08090C] font-semibold cursor-pointer'
+                    : 'text-slate-400 hover:text-white cursor-pointer'
               }`}
             >
               2 Battute ({Math.min(64, beatsPerBar * stepsPerBeat * 2)})
             </button>
           </div>
 
-          <div className="flex items-center justify-between text-xs pt-1 border-t border-white/8">
-            <span className="text-slate-300 font-medium">
-              Pennello Step (Disegno)
-            </span>
-            <span className="font-mono-tabular text-[11px] text-slate-400">
-              {brush === 'cycle'
-                ? 'Auto'
-                : brush === 'accent'
-                  ? 'Vel 3'
-                  : brush === 'ghost'
-                    ? 'Vel 1'
-                    : 'Vel 2'}
-            </span>
-          </div>
-          <div className="grid grid-cols-2 gap-1.5">
+          <div className="flex items-center rounded-md border border-white/10 bg-[#08090C] p-0.5">
             {(
               [
-                { id: 'cycle', label: 'Cicla (Auto)' },
+                { id: 'cycle', label: 'Cicla' },
                 { id: 'normal', label: 'Normale' },
-                { id: 'accent', label: 'Accento / Rim' },
-                { id: 'ghost', label: 'Ghost Note' },
+                { id: 'accent', label: 'Accento' },
+                { id: 'ghost', label: 'Ghost' },
               ] as Array<{ id: BrushMode; label: string }>
             ).map((b) => (
               <button
                 key={b.id}
                 type="button"
                 onClick={() => setBrush(b.id)}
-                className={`min-h-[38px] px-2 rounded border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                className={`min-h-[32px] px-2.5 rounded text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   brush === b.id
                     ? b.id === 'accent'
-                      ? 'bg-[#FF2A6D]/15 border-[#FF2A6D]/60 text-[#FF2A6D]'
-                      : 'bg-[#00F0FF]/15 border-[#00F0FF]/60 text-[#00F0FF]'
-                    : 'bg-[#08090C]/70 border-white/10 text-slate-300 hover:border-white/25'
+                      ? 'bg-[#FF2A6D]/20 text-[#FF2A6D] font-semibold'
+                      : 'bg-[#1A2130] text-[#00F0FF] font-semibold'
+                    : 'text-slate-400 hover:text-white'
                 }`}
               >
                 {b.label}
@@ -856,44 +898,39 @@ export const DrumMachine: React.FC<DrumMachineProps> = ({
             ))}
           </div>
         </div>
-      </div>
 
-      {/* Page Navigation Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/8">
-        <div className="flex md:hidden items-center gap-1.5 flex-wrap">
-          {Array.from({ length: mobileTotalPages }).map((_, p) => {
-            const from = p * 8 + 1;
-            const to = Math.min(stepCount, (p + 1) * 8);
-            const hasPlayhead =
-              isPlaying && currentStep >= p * 8 && currentStep < (p + 1) * 8;
-            return (
-              <button
-                key={p}
-                type="button"
-                onClick={() => {
-                  setAutoFollow(false);
-                  setMobilePage(p);
-                }}
-                className={`min-h-[36px] px-3 rounded text-xs font-mono-tabular border transition-colors cursor-pointer ${
-                  mobilePage === p
-                    ? 'bg-[#00F0FF] text-[#08090C] border-[#00F0FF] font-bold'
-                    : hasPlayhead
-                      ? 'bg-[#1A2230] border-[#00F0FF]/50 text-[#00F0FF]'
-                      : 'bg-[#08090C] border-white/10 text-slate-400'
-                }`}
-              >
-                {from}–{to}
-              </button>
-            );
-          })}
-        </div>
+        {/* Step Pagination & Playhead Follow */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex md:hidden items-center gap-1 flex-wrap">
+            {Array.from({ length: mobileTotalPages }).map((_, p) => {
+              const from = p * 8 + 1;
+              const to = Math.min(stepCount, (p + 1) * 8);
+              const hasPlayhead =
+                isPlaying && currentStep >= p * 8 && currentStep < (p + 1) * 8;
+              return (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => {
+                    setAutoFollow(false);
+                    setMobilePage(p);
+                  }}
+                  className={`min-h-[32px] px-2.5 rounded text-xs font-mono-tabular border transition-colors cursor-pointer ${
+                    mobilePage === p
+                      ? 'bg-[#00F0FF] text-[#08090C] border-[#00F0FF] font-bold'
+                      : hasPlayhead
+                        ? 'bg-[#1A2230] border-[#00F0FF]/50 text-[#00F0FF]'
+                        : 'bg-[#08090C] border-white/10 text-slate-400'
+                  }`}
+                >
+                  {from}–{to}
+                </button>
+              );
+            })}
+          </div>
 
-        <div className="hidden md:flex items-center gap-2">
-          <span className="text-xs text-slate-400 font-mono-tabular">
-            Griglia {stepCount} step
-          </span>
           {desktopTotalPages > 1 && (
-            <div className="flex items-center gap-1.5">
+            <div className="hidden md:flex items-center gap-1">
               {Array.from({ length: desktopTotalPages }).map((_, p) => {
                 const from = p * 16 + 1;
                 const to = Math.min(stepCount, (p + 1) * 16);
@@ -905,7 +942,7 @@ export const DrumMachine: React.FC<DrumMachineProps> = ({
                       setAutoFollow(false);
                       setDesktopPage(p);
                     }}
-                    className={`min-h-[34px] px-3 rounded text-xs font-mono-tabular border transition-colors cursor-pointer ${
+                    className={`min-h-[32px] px-2.5 rounded text-xs font-mono-tabular border transition-colors cursor-pointer ${
                       desktopPage === p
                         ? 'bg-[#00F0FF] text-[#08090C] border-[#00F0FF] font-bold'
                         : 'bg-[#08090C] border-white/10 text-slate-400 hover:text-white'
@@ -917,26 +954,26 @@ export const DrumMachine: React.FC<DrumMachineProps> = ({
               })}
             </div>
           )}
-        </div>
 
-        <button
-          type="button"
-          onClick={() => setAutoFollow((v) => !v)}
-          className={`min-h-[34px] px-2.5 rounded text-xs font-medium border transition-colors cursor-pointer ${
-            autoFollow
-              ? 'bg-[#00F0FF]/10 border-[#00F0FF]/40 text-[#00F0FF]'
-              : 'bg-[#08090C] border-white/10 text-slate-400'
-          }`}
-        >
-          Segui Playhead: {autoFollow ? 'ON' : 'OFF'}
-        </button>
+          <button
+            type="button"
+            onClick={() => setAutoFollow((v) => !v)}
+            className={`min-h-[32px] px-2.5 rounded text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+              autoFollow
+                ? 'bg-[#00F0FF]/10 border-[#00F0FF]/40 text-[#00F0FF]'
+                : 'bg-[#08090C] border-white/10 text-slate-400'
+            }`}
+          >
+            Segui: {autoFollow ? 'ON' : 'OFF'}
+          </button>
+        </div>
       </div>
 
       {/* Sequencer Tracks Grid */}
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-1.5">
         <div className="hidden md:grid grid-cols-[276px_1fr] lg:grid-cols-[316px_1fr] gap-3 items-center px-1">
           <span className="text-[11px] font-mono-tabular text-slate-500">
-            TRACCIA / CAMPIONE LIVE / MIX
+            TRACCIA · CAMPIONE LIVE · MIX
           </span>
           <div
             className="grid gap-1.5"
@@ -987,17 +1024,17 @@ export const DrumMachine: React.FC<DrumMachineProps> = ({
         {tracks.map((track) => {
           const anySolo = tracks.some((t) => t.solo);
           const isSilenced = track.muted || (anySolo && !track.solo);
-          const customName = customVoices[track.id];
+          const customName = customVoices[track.id]?.name;
           const isLoadingSample = Boolean(loadingVoices[track.id]);
           const slotInfo = getTrackSampleSlotInfo(track.id);
           const sampleTooltip = customName
             ? `Campione attivo (${slotInfo.index > 0 ? `${slotInfo.index}/${slotInfo.total}` : 'Custom'}): ${customName} — Clicca per ascoltare`
-            : `Kit predefinito — Usa le frecce < > per cambiare campione dal vivo`;
+            : `Kit attivo (${KIT_LABELS[drumKit]}) — Usa le frecce < > per cambiare campione dal vivo`;
 
           return (
             <div
               key={track.id}
-              className={`rounded-lg border p-2 sm:p-2.5 transition-colors ${
+              className={`rounded-lg border p-2 transition-colors ${
                 isSilenced
                   ? 'border-white/5 bg-[#08090C]/40 opacity-60'
                   : 'border-white/8 bg-[#12161F]/70'
@@ -1005,7 +1042,7 @@ export const DrumMachine: React.FC<DrumMachineProps> = ({
             >
               {/* Desktop Row Layout */}
               <div className="hidden md:grid grid-cols-[276px_1fr] lg:grid-cols-[316px_1fr] gap-3 items-center">
-                <div className="flex flex-col gap-1.5 pr-1">
+                <div className="flex flex-col gap-1 pr-1">
                   <div className="flex items-center justify-between gap-1.5">
                     <button
                       type="button"
@@ -1130,7 +1167,7 @@ export const DrumMachine: React.FC<DrumMachineProps> = ({
                         <Upload className="w-3 h-3" />
                       </button>
                     )}
-                    {polyrhythmOpen && (
+                    {(polyrhythmOpen || track.trackSteps !== stepCount) && (
                       <div className="flex items-center gap-0.5 bg-[#08090C] border border-white/15 rounded px-1 py-0.5 shrink-0">
                         <button
                           type="button"
@@ -1163,11 +1200,7 @@ export const DrumMachine: React.FC<DrumMachineProps> = ({
                   }}
                 >
                   {deskIndices.map((idx) =>
-                    renderStepCell(
-                      track,
-                      idx,
-                      isPlaying && currentStep === idx
-                    )
+                    renderStepCell(track, idx, isPlaying && currentStep === idx)
                   )}
                 </div>
               </div>
@@ -1198,7 +1231,7 @@ export const DrumMachine: React.FC<DrumMachineProps> = ({
                       >
                         {customName
                           ? `${slotInfo.index > 0 ? `${slotInfo.index}/${slotInfo.total} · ` : ''}${customName}`
-                          : 'Kit attivo'}
+                          : KIT_LABELS[drumKit]}
                       </div>
                     </div>
                   </button>
@@ -1232,6 +1265,7 @@ export const DrumMachine: React.FC<DrumMachineProps> = ({
                       <button
                         type="button"
                         onClick={() => handleResetCustomSample(track.id)}
+                        aria-label={`Ripristina suono del Kit per ${track.name}`}
                         className="min-w-[34px] min-h-[36px] rounded border border-[#00F0FF]/50 bg-[#00F0FF]/10 text-[#00F0FF] flex items-center justify-center cursor-pointer"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
@@ -1240,6 +1274,7 @@ export const DrumMachine: React.FC<DrumMachineProps> = ({
                       <button
                         type="button"
                         onClick={() => triggerSampleUpload(track.id)}
+                        aria-label={`Carica WAV/MP3 per ${track.name}`}
                         className="min-w-[34px] min-h-[36px] rounded border border-white/10 bg-[#08090C] text-slate-400 flex items-center justify-center cursor-pointer"
                       >
                         <Upload className="w-3.5 h-3.5" />
@@ -1248,6 +1283,7 @@ export const DrumMachine: React.FC<DrumMachineProps> = ({
                     <button
                       type="button"
                       onClick={() => toggleMute(track.id)}
+                      aria-label={`Mute ${track.name}`}
                       className={`min-w-[34px] min-h-[36px] rounded text-xs font-mono-tabular font-bold border cursor-pointer ${
                         track.muted
                           ? 'bg-[#FF2A6D]/20 border-[#FF2A6D] text-[#FF2A6D]'
@@ -1259,6 +1295,7 @@ export const DrumMachine: React.FC<DrumMachineProps> = ({
                     <button
                       type="button"
                       onClick={() => toggleSolo(track.id)}
+                      aria-label={`Solo ${track.name}`}
                       className={`min-w-[34px] min-h-[36px] rounded text-xs font-mono-tabular font-bold border cursor-pointer ${
                         track.solo
                           ? 'bg-[#F59E0B]/20 border-[#F59E0B] text-[#F59E0B]'
@@ -1270,9 +1307,11 @@ export const DrumMachine: React.FC<DrumMachineProps> = ({
                   </div>
                 </div>
 
-                {polyrhythmOpen && (
+                {(polyrhythmOpen || track.trackSteps !== stepCount) && (
                   <div className="flex items-center justify-end gap-1">
-                    <span className="text-[10px] font-mono-tabular text-slate-400">Step traccia:</span>
+                    <span className="text-[10px] font-mono-tabular text-slate-400">
+                      Step traccia:
+                    </span>
                     <div className="flex items-center gap-1 bg-[#08090C] border border-white/15 rounded px-1.5 py-0.5">
                       <button
                         type="button"
@@ -1297,11 +1336,7 @@ export const DrumMachine: React.FC<DrumMachineProps> = ({
 
                 <div className="grid grid-cols-8 gap-1.5">
                   {mobIndices.map((idx) =>
-                    renderStepCell(
-                      track,
-                      idx,
-                      isPlaying && currentStep === idx
-                    )
+                    renderStepCell(track, idx, isPlaying && currentStep === idx)
                   )}
                 </div>
               </div>
@@ -1315,8 +1350,12 @@ export const DrumMachine: React.FC<DrumMachineProps> = ({
         initialTrack={browserTrack}
         customVoices={customVoices}
         onClose={() => setBrowserModalOpen(false)}
-        onAssigned={(voice, sampleLabel) => {
-          setCustomVoices((prev) => ({ ...prev, [voice]: sampleLabel }));
+        onAssigned={(voice, sampleLabel, samplePath) => {
+          onSetCustomVoice(voice, {
+            name: sampleLabel,
+            source: 'catalog',
+            path: samplePath,
+          });
           const targetVol = tracks.find((t) => t.id === voice)?.volume ?? 0.85;
           auditionVoice(voice, targetVol, 2);
         }}

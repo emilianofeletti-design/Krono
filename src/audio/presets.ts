@@ -1,4 +1,48 @@
-import { DrumTrack, DrumTrackId, PresetStyle, StepVelocity } from '../types/audio';
+import {
+  DrumKitId,
+  DrumTrack,
+  DrumTrackId,
+  PresetStyle,
+  RoomImpulseId,
+  StepVelocity,
+} from '../types/audio';
+
+export const DRUM_KIT_OPTIONS: Array<{ id: DrumKitId; label: string; tag: string }> = [
+  { id: 'session_rock', label: 'LA Session Rock', tag: 'Maple 80s · Studio' },
+  { id: 'open_studio', label: 'Open Source Studio', tag: 'Close-Mic · Acustico' },
+  { id: 'grunge_90s', label: 'Seattle 90s Raw', tag: 'Deep 14x8 · Heavy Room' },
+  { id: 'hard_rock_80s', label: 'Sunset Strip 80s', tag: 'Gated Snare · Arena' },
+  { id: 'new_wave_reggae', label: 'Reggae-Rock Tight', tag: 'Piccolo 13" · Dry' },
+  { id: 'acoustic', label: 'Jazz Vintage Dry', tag: 'Warm · Dark Ride' },
+  { id: 'breakbeat', label: 'Breakbeat Vinyl', tag: '70s Funk · Tape Crunch' },
+  { id: 'tr909', label: 'Analog 909', tag: 'House · Punch Classic' },
+  { id: 'tr808', label: 'Analog 808', tag: 'Sub Sine · Classic' },
+  { id: 'cr78', label: 'CR-78 Vintage', tag: '1978 Analog Warm' },
+  { id: 'mrk2', label: 'MRK-2 Retro', tag: 'Vintage Rhythm Box' },
+  { id: 'industrial', label: 'Cyber Industrial', tag: 'Metallic · Overdrive' },
+];
+
+export const KIT_LABELS: Record<DrumKitId, string> = Object.fromEntries(
+  DRUM_KIT_OPTIONS.map((k) => [k.id, k.label])
+) as Record<DrumKitId, string>;
+
+export function getDefaultImpulseForKit(kit: DrumKitId): RoomImpulseId {
+  switch (kit) {
+    case 'grunge_90s':
+      return 'parking_garage';
+    case 'hard_rock_80s':
+      return 'emt_140_bright';
+    case 'new_wave_reggae':
+    case 'acoustic':
+    case 'breakbeat':
+      return 'small_drum_room';
+    case 'cr78':
+    case 'mrk2':
+      return 'emt_140_dark';
+    default:
+      return 'nice_drum_room';
+  }
+}
 
 export const TRACK_METADATA: Array<{ id: DrumTrackId; name: string; shortName: string }> = [
   { id: 'kick', name: 'Cassa (Kick)', shortName: 'BD' },

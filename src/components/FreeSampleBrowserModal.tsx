@@ -13,14 +13,14 @@ import {
 import { audioEngine } from '../audio/sampleEngine';
 import { FREE_SAMPLE_CATALOG, FreeCatalogSample } from '../audio/realSampleManifest';
 import { TRACK_METADATA } from '../audio/presets';
-import { DrumTrackId } from '../types/audio';
+import { CustomVoiceEntry, DrumTrackId } from '../types/audio';
 
 interface FreeSampleBrowserModalProps {
   isOpen: boolean;
   initialTrack: DrumTrackId;
-  customVoices: Record<string, string>;
+  customVoices: Partial<Record<DrumTrackId, CustomVoiceEntry>>;
   onClose: () => void;
-  onAssigned: (voice: DrumTrackId, sampleLabel: string) => void;
+  onAssigned: (voice: DrumTrackId, sampleLabel: string, samplePath: string) => void;
   onResetVoice: (voice: DrumTrackId) => void;
   onUploadLocalFile: (voice: DrumTrackId) => void;
 }
@@ -90,13 +90,13 @@ export const FreeSampleBrowserModal: React.FC<FreeSampleBrowserModalProps> = ({
   if (!isOpen) return null;
 
   const activeTrackMeta = TRACK_METADATA.find((t) => t.id === selectedTrack);
-  const activeCustomName = customVoices[selectedTrack];
+  const activeCustomName = customVoices[selectedTrack]?.name;
 
   const handlePreview = async (item: FreeCatalogSample) => {
     setErrorMsg(null);
     setLoadingId(item.id);
     try {
-      const ok = await audioEngine.previewCatalogSample(item.path, selectedTrack, 0.9);
+      const ok = await audioEngine.previewCatalogSample(item.path, item.voice, 0.9);
       if (!ok) {
         setErrorMsg(`Impossibile scaricare l'anteprima di "${item.name}".`);
       }
@@ -111,7 +111,7 @@ export const FreeSampleBrowserModal: React.FC<FreeSampleBrowserModalProps> = ({
     try {
       const ok = await audioEngine.loadCatalogSampleForVoice(selectedTrack, item.path);
       if (ok) {
-        onAssigned(selectedTrack, item.name);
+        onAssigned(selectedTrack, item.name, item.path);
       } else {
         setErrorMsg(`Errore nel caricamento del campione "${item.name}".`);
       }
@@ -198,14 +198,16 @@ export const FreeSampleBrowserModal: React.FC<FreeSampleBrowserModalProps> = ({
                       : 'bg-[#08090C]/80 border-white/10 text-slate-400 hover:text-white hover:border-white/25'
                   }`}
                 >
-                  <span className="font-mono-tabular font-bold">{t.shortName}</span>
-                  <span>{t.name.split(' ')[0]}</span>
-                  {hasCustom && (
-                    <span
-                      className="w-1.5 h-1.5 rounded-full bg-[#00F0FF]"
-                      title={`Campione attivo: ${customVoices[t.id]}`}
-                    />
-                  )}
+                    <span className="font-mono-tabular font-bold">{t.shortName}</span>
+                    <span>{t.name.split(' ')[0]}</span>
+                    {hasCustom && (
+                      <span
+                        className="text-[10px] text-[#00F0FF] font-mono-tabular"
+                        title={`Campione attivo: ${customVoices[t.id]?.name}`}
+                      >
+                        *
+                      </span>
+                    )}
                 </button>
               );
             })}
@@ -271,7 +273,7 @@ export const FreeSampleBrowserModal: React.FC<FreeSampleBrowserModalProps> = ({
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
               {filteredSamples.map((item) => {
-                const isAssignedHere = customVoices[selectedTrack] === item.name;
+                const isAssignedHere = customVoices[selectedTrack]?.name === item.name;
                 const isPreviewing = loadingId === item.id;
                 const isAssigning = assigningId === item.id;
                 const voiceBadge = TRACK_METADATA.find((m) => m.id === item.voice)?.shortName ?? item.voice;
@@ -287,9 +289,10 @@ export const FreeSampleBrowserModal: React.FC<FreeSampleBrowserModalProps> = ({
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
-                        <span className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[10px] font-mono-tabular text-slate-300 shrink-0">
+                        <span className="text-[11px] font-mono-tabular font-bold text-[#00F0FF] shrink-0">
                           {voiceBadge}
                         </span>
+                        <span aria-hidden="true" className="text-slate-600">·</span>
                         <span className="text-xs font-semibold text-white truncate">
                           {item.name}
                         </span>

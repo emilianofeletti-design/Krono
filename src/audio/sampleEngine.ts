@@ -1207,6 +1207,15 @@ export class KronoAudioEngine {
     this.customBuffers.delete(voice);
   }
 
+  public clearAllCustomSamples() {
+    for (const voice of Array.from(this.customBuffers.keys())) {
+      this.clearCustomSample(voice);
+    }
+    for (const voice of Array.from(this.catalogVoiceTokens.keys())) {
+      this.catalogVoiceTokens.set(voice, (this.catalogVoiceTokens.get(voice) ?? 0) + 1);
+    }
+  }
+
   public hasCustomSample(voice: DrumTrackId): boolean {
     return this.customBuffers.has(voice);
   }

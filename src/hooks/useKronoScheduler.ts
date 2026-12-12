@@ -353,9 +353,9 @@ export function useKronoScheduler({
             );
           }
         } else {
-          // Subdivision click (in 1/8D dotted eighth, sound on sub 0 and sub 3 of 16ths)
+          // Subdivision click (in 1/8D dotted eighth, sound on true 3-sixteenth dotted intervals)
           const shouldPlaySub =
-            s.metronome.subdivision !== '1/8D' || currentSub === 3;
+            s.metronome.subdivision !== '1/8D' || stepInBar % 3 === 0;
           if (shouldPlaySub && beatAccent !== 'mute') {
             audioEngine.triggerMetronome(
               clk.nextStepTime,
